@@ -138,12 +138,80 @@ Stop bits **2** surprises people who expect 8-N-1 — check the EW11 UART page.
 layout, also install [layout-card](https://github.com/thomasloven/lovelace-layout-card)
 from HACS → Frontend.
 
-You do not need Node-RED, MQTT, or the phone app. If the EW11’s cloud relay is
-still attached to the UART, consider detaching it — two masters on one RS485
-bus is a common source of flaky reads.
+You do not need Node-RED, MQTT, or the phone app. If your bridge is the EW11
+that came with the heat pump, read [EW11 setup](#ew11-setup) next — it is
+still talking to the vendor cloud.
 
 Have ready: gateway IP (or hostname), TCP port (usually 502), and slave ID
 (usually 1).
+
+---
+
+## EW11 setup
+
+Many SPRSUN units ship with an Elfin EW11 already wired to the RS485 terminal.
+Out of the box it does two jobs at once: it exposes Modbus TCP on your LAN, and
+it relays the bus to the vendor cloud (`m2m.sprsun.com`), which is how the phone
+app works. Every command from the app goes to that server and back down to your
+heat pump.
+
+Open the EW11's web page (its IP on your network, default login `admin` /
+`admin` unless you changed it) and check the following.
+
+**1. Serial port** (*Serial Port Settings* / `uart.html`)
+
+| Field | Value |
+|-------|-------|
+| Baud rate | 19200 |
+| Data bits | 8 |
+| Stop bits | **2** |
+| Parity | None |
+| Protocol | Modbus |
+
+These are usually already correct on a bundled EW11. If you get garbled values
+(setpoints that make no sense, the same raw number in unrelated registers), a
+stop-bit mismatch is the first thing to check.
+
+**2. Modbus TCP socket** (*Communication Settings* / `socket.html`, tab `Netp`)
+
+| Field | Value |
+|-------|-------|
+| Protocol | TCP Server |
+| Local port | 502 |
+| Route | Uart |
+
+This is the socket Home Assistant connects to. Leave it as it is.
+
+**3. Disconnect the cloud relay** (recommended)
+
+On the same socket page, wait for the page to finish loading: two more tabs
+appear next to `Netp`, called `ota` and `netp`. They are factory-provisioned TCP
+clients to `m2m.sprsun.com` (ports 1887 and 1886) and are easy to miss because
+the tab bar is filled in by JavaScript.
+
+- On the `ota` tab, change **Route** from `Uart` to `Log`, then save.
+- Do the same on the `netp` tab.
+- Restart the EW11 if it asks you to.
+
+Use the browser for this. Scripted writes to the EW11's `/cmd` API are rejected
+without the session the web page sets up.
+
+Why it matters:
+
+- **Reliability.** With the relay routed to the UART, the cloud and Home
+  Assistant are two masters on one RS485 bus. Their requests collide, which
+  shows up as timeouts, corrupted reads, or a gateway that needs a power cycle.
+- **Privacy and control.** Your heat pump stops being reachable from a server
+  you do not control. Everything stays on your LAN.
+
+**Trade-off:** the SPRSUN phone app stops working. The panel on the unit and
+Home Assistant keep working as before.
+
+**To undo it:** set **Route** on `ota` and `netp` back to `Uart` and save.
+Nothing else changes, so the app works again.
+
+Before changing anything, take a screenshot of each page so you can put it back
+exactly as it was.
 
 ---
 
@@ -287,7 +355,8 @@ if you only need power, mode, setpoints, and the main temperatures.
 | `modbus_refresh` errors climbing | Raise the wait times, lower `register_limit`, and make sure only one master is polling |
 | Values look wrong or stuck | Wrong map — revisit [Compatibility](#compatibility) |
 | Writes report success but nothing changes | Confirm you are on this map (not Carel coil 40); check panel alarms; confirm you are alone on the bus |
-| EW11 gets flaky | Stay on this block-read path; detach cloud UART relay if you can |
+| EW11 gets flaky | Stay on this block-read path; disconnect the cloud relay ([EW11 setup](#ew11-setup), step 3) |
+| Garbled values, same number in unrelated registers | Stop bits on the EW11 UART page must be **2** ([EW11 setup](#ew11-setup), step 1) |
 | Entities ending in `_2` | Remove an old native `modbus` heat-pump package, delete orphans, restart |
 
 Again: do not run a large built-in `modbus:` package alongside `sprsun:` on the
